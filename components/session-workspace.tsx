@@ -19,8 +19,8 @@ import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { FilterPanel, defaultFilters, type FilterState } from "@/components/filter-panel";
 import { LedgerPanel } from "@/components/ledger-panel";
-import { CloseCallsPanel } from "@/components/close-calls-panel";
 import { OpenItemsPanel } from "@/components/open-items-panel";
+import { ReviewQueue } from "@/components/review-queue";
 import { MatchTable } from "@/components/match-table";
 import { LinkDialog } from "@/components/link-dialog";
 import { ClientKeysPanel } from "@/components/client-keys-panel";
@@ -44,10 +44,11 @@ import {
   downloadJsonFile,
   sessionBundleFilename,
 } from "@/lib/services/session-bundle";
-import { formatAmount, formatDateTime } from "@/lib/format";
+import { formatAmount, formatDate, formatDateTime } from "@/lib/format";
 import { hr } from "@/lib/i18n/hr";
 import { buildClientLedgers, buildOpenItems, ledgerTotals } from "@/lib/ledger";
 import { closeCallsFromRecords } from "@/lib/matching/close-calls";
+import { buildReviewQueue, filterReviewItems, reviewItemAsRecord } from "@/lib/matching/review-queue";
 import { runAutoMatch, unlinkAllMatches, unlinkMatch, createManualMatch } from "@/lib/matching/engine";
 import { getSessionClientKeys } from "@/lib/services/client-keys";
 import {
@@ -87,19 +88,13 @@ type DialogState =
   | { mode: "override"; record: RecordRow }
   | null;
 
-const MATCH_UI_MIN_MS = 5000;
-
-function delay(ms: number) {
-  return new Promise<void>((resolve) => setTimeout(resolve, ms));
-}
-
 export function SessionWorkspace({ sessionId }: { sessionId: string }) {
   const router = useRouter();
   const [data, setData] = useState<SessionData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filters, setFilters] = useState<FilterState>(defaultFilters);
-  const [tab, setTab] = useState<TabView>("all");
+  const [tab, setTab] = useState<TabView>("review");
   const [dialog, setDialog] = useState<DialogState>(null);
   const [matching, setMatching] = useState(false);
   const [unlinkingAll, setUnlinkingAll] = useState(false);
@@ -153,11 +148,9 @@ export function SessionWorkspace({ sessionId }: { sessionId: string }) {
     setMatchWarningOpen(false);
     setMatchActivated(true);
     setMatching(true);
-    const started = Date.now();
     try {
       await runAutoMatch(sessionId);
-      const remaining = MATCH_UI_MIN_MS - (Date.now() - started);
-      if (remaining > 0) await delay(remaining);
+      setTab("review");
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : hr.workspace.matchingFailed);
@@ -257,9 +250,12 @@ export function SessionWorkspace({ sessionId }: { sessionId: string }) {
   const ledgers = buildClientLedgers(data.records, filters, payerKeyMap);
   const openItems = buildOpenItems(ledgers);
   const closeCalls = closeCallsFromRecords(data.records, payerKeyMap);
+  const reviewQueue = buildReviewQueue(data.records, closeCalls);
+  const reviewItems = filterReviewItems(reviewQueue, filters, payerKeyMap);
   const ledgerSummary = ledgerTotals(ledgers);
   const onAccountCards = tab === "konto-kartice";
   const onOpenItems = tab === "otvorene-stavke";
+  const onReview = tab === "review";
   const filteredRecords = filterRecords(data.records, filters, tab, payerKeyMap);
   const filteredCount = filteredRecords.length;
   const visibleInvoiceTotal = onOpenItems
@@ -280,14 +276,16 @@ export function SessionWorkspace({ sessionId }: { sessionId: string }) {
   const visiblePaymentCount = onAccountCards
     ? ledgerSummary.paymentCount
     : countPayments(filteredRecords);
-  const visibleMatchIds = onAccountCards
-    ? matchIdsForDocuments(
-        data.records,
-        new Set(ledgers.flatMap((ledger) => ledger.lines.map((line) => line.id))),
-      )
-    : onOpenItems
-      ? matchIdsForDocuments(data.records, new Set(openItems.map((item) => item.id)))
-      : matchIdsInRecords(filteredRecords);
+  const visibleMatchIds = onReview
+    ? [...new Set(reviewItems.flatMap((item) => (item.matchId ? [item.matchId] : [])))]
+    : onAccountCards
+      ? matchIdsForDocuments(
+          data.records,
+          new Set(ledgers.flatMap((ledger) => ledger.lines.map((line) => line.id))),
+        )
+      : onOpenItems
+        ? matchIdsForDocuments(data.records, new Set(openItems.map((item) => item.id)))
+        : matchIdsInRecords(filteredRecords);
 
   const handleExportAll = () => {
     const csv = buildRecordsCsv(data.records);
@@ -300,6 +298,11 @@ export function SessionWorkspace({ sessionId }: { sessionId: string }) {
       void downloadOpenItemsWorkbook(openItems, openItemsXlsxFilename(sessionName)).catch((err) => {
         setError(err instanceof Error ? err.message : hr.api.exportFailed);
       });
+      return;
+    }
+    if (onReview) {
+      const csv = buildRecordsCsv(reviewItems.map(reviewItemAsRecord));
+      downloadCsvFile(csv, recordsCsvFilename(sessionName, "view"));
       return;
     }
     if (onAccountCards) {
@@ -453,7 +456,11 @@ export function SessionWorkspace({ sessionId }: { sessionId: string }) {
             variant="outline"
             size="sm"
             onClick={handleExportView}
-            disabled={(onAccountCards && ledgers.length === 0) || (onOpenItems && openItems.length === 0)}
+            disabled={
+              (onAccountCards && ledgers.length === 0) ||
+              (onOpenItems && openItems.length === 0) ||
+              (onReview && reviewItems.length === 0)
+            }
           >
             <Download className="size-4" />
             {onAccountCards || onOpenItems ? hr.workspace.exportExcel : hr.workspace.exportCsvView}
@@ -463,34 +470,66 @@ export function SessionWorkspace({ sessionId }: { sessionId: string }) {
 
       <div ref={setSuggestionsHost} className="empty:hidden" />
 
-      <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
-        {[
-          {
-            label: onOpenItems ? hr.ledger.openAmount : hr.workspace.stats.totalInvoiced,
-            value: formatAmount(visibleInvoiceTotal),
-            sub: hr.workspace.stats.invoicesCount(visibleInvoiceCount),
-          },
-          {
-            label: onOpenItems ? hr.ledger.daysOpen : hr.workspace.stats.totalPaid,
-            value: onOpenItems
-              ? String(openItems[0]?.daysOpen ?? 0)
-              : formatAmount(visiblePaymentTotal),
-            sub: onOpenItems
-              ? (openItems[0]?.client ?? "—")
-              : hr.workspace.stats.paymentsCount(visiblePaymentCount),
-          },
-        ].map((s) => (
-          <Card key={s.label} size="sm" className="border-primary/20 bg-primary/5 py-0">
-            <CardHeader className="pb-0 pt-2">
-              <CardTitle className="text-xs font-medium text-muted-foreground">{s.label}</CardTitle>
-            </CardHeader>
-            <CardContent className="pb-2 pt-1">
-              <div className="text-2xl font-bold tabular-nums">{s.value}</div>
-              <p className="text-xs text-muted-foreground">{s.sub}</p>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
+      {onOpenItems ? (
+        <div className="grid grid-cols-1 gap-1 sm:grid-cols-3">
+          {[
+            {
+              label: hr.workspace.stats.openItems,
+              value: String(openItems.length),
+              sub: hr.workspace.stats.inView,
+            },
+            {
+              label: hr.ledger.openAmount,
+              value: formatAmount(visibleInvoiceTotal),
+              sub: hr.workspace.stats.invoicesCount(visibleInvoiceCount),
+            },
+            {
+              label: hr.workspace.stats.oldestOpenItem,
+              value: openItems[0]
+                ? hr.workspace.stats.daysOpenValue(openItems[0].daysOpen)
+                : "—",
+              sub: openItems[0]
+                ? `${hr.workspace.stats.oldestOpenItemDetail(openItems[0].client, openItems[0].document)} · ${formatDate(openItems[0].date)}`
+                : hr.ledger.openItemsEmpty,
+            },
+          ].map((s) => (
+            <Card key={s.label} size="sm" className="border-primary/20 bg-primary/5 py-0">
+              <CardHeader className="pb-0 pt-2">
+                <CardTitle className="text-xs font-medium text-muted-foreground">{s.label}</CardTitle>
+              </CardHeader>
+              <CardContent className="pb-2 pt-1">
+                <div className="text-2xl font-bold tabular-nums">{s.value}</div>
+                <p className="text-xs text-muted-foreground">{s.sub}</p>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+          {[
+            {
+              label: hr.workspace.stats.totalInvoiced,
+              value: formatAmount(visibleInvoiceTotal),
+              sub: hr.workspace.stats.invoicesCount(visibleInvoiceCount),
+            },
+            {
+              label: hr.workspace.stats.totalPaid,
+              value: formatAmount(visiblePaymentTotal),
+              sub: hr.workspace.stats.paymentsCount(visiblePaymentCount),
+            },
+          ].map((s) => (
+            <Card key={s.label} size="sm" className="border-primary/20 bg-primary/5 py-0">
+              <CardHeader className="pb-0 pt-2">
+                <CardTitle className="text-xs font-medium text-muted-foreground">{s.label}</CardTitle>
+              </CardHeader>
+              <CardContent className="pb-2 pt-1">
+                <div className="text-2xl font-bold tabular-nums">{s.value}</div>
+                <p className="text-xs text-muted-foreground">{s.sub}</p>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-1 sm:grid-cols-5">
         {[
@@ -532,9 +571,12 @@ export function SessionWorkspace({ sessionId }: { sessionId: string }) {
         </aside>
 
         <div className="min-w-0 space-y-2">
-          <CloseCallsPanel calls={closeCalls} onConnect={handleConnectCloseCall} />
           <Tabs value={tab} onValueChange={(v) => setTab(v as TabView)}>
             <TabsList className="h-auto flex-wrap group-data-horizontal/tabs:h-auto">
+              <TabsTrigger value="review">
+                {hr.workspace.tabs.review}
+                {reviewQueue.length > 0 ? ` (${reviewQueue.length})` : ""}
+              </TabsTrigger>
               <TabsTrigger value="all">{hr.workspace.tabs.all}</TabsTrigger>
               <TabsTrigger value="matched">{hr.workspace.tabs.matched}</TabsTrigger>
               <TabsTrigger value="unmatched-invoices">
@@ -547,6 +589,18 @@ export function SessionWorkspace({ sessionId }: { sessionId: string }) {
               <TabsTrigger value="otvorene-stavke">{hr.workspace.tabs.openItems}</TabsTrigger>
             </TabsList>
             <Separator className="my-1" />
+
+            <TabsContent value="review">
+              <ReviewQueue
+                items={reviewItems}
+                awaitingMatch={data.stats.matched === 0}
+                onConnect={handleConnectCloseCall}
+                onUnlink={handleUnlink}
+                onOverride={(record) => setDialog({ mode: "override", record })}
+                onLinkInvoice={(id) => setDialog({ mode: "link-invoice", sourceId: id })}
+                onLinkPayment={(id) => setDialog({ mode: "link-payment", sourceId: id })}
+              />
+            </TabsContent>
 
             {(["all", "matched", "unmatched-invoices", "unmatched-payments"] as const).map(
               (t) => (
@@ -580,9 +634,11 @@ export function SessionWorkspace({ sessionId }: { sessionId: string }) {
           </Tabs>
 
           <p className="mt-1 text-xs text-muted-foreground">
-            {onAccountCards
-              ? hr.workspace.showingClients(ledgers.length)
-              : hr.workspace.showingRecords(filteredCount, data.records.length)}
+            {onReview
+              ? hr.workspace.review.showing(reviewItems.length, reviewQueue.length)
+              : onAccountCards
+                ? hr.workspace.showingClients(ledgers.length)
+                : hr.workspace.showingRecords(filteredCount, data.records.length)}
           </p>
         </div>
       </div>

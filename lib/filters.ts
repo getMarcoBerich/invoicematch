@@ -7,6 +7,7 @@ import {
 } from "@/lib/clients/payer-keys";
 
 export type TabView =
+  | "review"
   | "all"
   | "matched"
   | "unmatched-invoices"
