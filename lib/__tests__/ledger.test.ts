@@ -109,6 +109,42 @@ describe("buildClientLedgers", () => {
     expect(ledger.lines.map((line) => line.kind)).toEqual(["invoice", "payment"]);
   });
 
+  it("puts a matched invoice and payment from different clients on one card", () => {
+    const matched: RecordRow = {
+      matchId: "m-1",
+      matchStatus: "manual",
+      confidence: 100,
+      matchReasons: null,
+      invoice: invoice("inv-1", "Client A", 1000, "2026-01-10", "1/2026"),
+      payment: payment("pay-1", "Client B", 1000, "2026-01-12", "Račun 1/2026"),
+    };
+
+    const ledgers = buildClientLedgers(
+      [
+        matched,
+        unmatchedInvoice("inv-2", "Client A", 50, "2026-01-11", "2/2026"),
+        unmatchedInvoice("inv-3", "Client B", 40, "2026-02-01", "3/2026"),
+        unmatchedPayment("pay-2", "Client B", 15, "2026-02-02"),
+      ],
+      defaultFilters,
+    );
+
+    const cardA = ledgers.find((ledger) => ledger.label === "Client A");
+    const cardB = ledgers.find((ledger) => ledger.label === "Client B");
+    if (!cardA || !cardB) throw new Error("expected both cards");
+    expect(cardA.lines.map((line) => [line.kind, line.client, line.document])).toEqual([
+      ["invoice", "Client A", "1/2026"],
+      ["invoice", "Client A", "2/2026"],
+      ["payment", "Client B", "Račun 1/2026"],
+    ]);
+    expect(cardA.balance).toBe(50);
+    expect(cardB.lines.map((line) => [line.kind, line.client, line.document])).toEqual([
+      ["invoice", "Client B", "3/2026"],
+      ["payment", "Client B", "Uplata"],
+    ]);
+    expect(cardB.balance).toBe(25);
+  });
+
   it("puts aliases that share a payer key on one card", () => {
     const map = new Map<string, string>([
       [normalizeClient("HW Zagreb"), "HORWATH"],

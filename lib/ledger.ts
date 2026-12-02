@@ -45,11 +45,30 @@ type DraftLine = Omit<LedgerLine, "balance" | "daysOpen">;
 
 function ledgerLabel(payerKey: string, clients: string[]): string {
   if (clients.length === 1) return clients[0];
-  const sharesNormalizedName = clients.every((name) => normalizeClient(name) === payerKey);
-  if (!sharesNormalizedName) return payerKey;
-  return [...clients].sort(
+  const ownNames = clients.filter((name) => normalizeClient(name) === payerKey);
+  if (ownNames.length === 0) return payerKey;
+  return [...ownNames].sort(
     (a, b) => b.length - a.length || a.localeCompare(b, "hr"),
   )[0];
+}
+
+/** Only the matched payment moves onto the invoice card. The rest of each client stays put. */
+function matchedPaymentCards(records: RecordRow[], payerKeyMap: PayerKeyMap) {
+  const keyFor = (client: string) => resolvePayerKey(normalizeClient(client), payerKeyMap);
+  const cards = new Map<string, string>();
+
+  for (const record of records) {
+    const invoiceClient = record.invoice?.client.trim();
+    const payment = record.payment;
+    const paymentClient = payment?.client.trim();
+    if (!invoiceClient || !payment || !paymentClient) continue;
+    const invoiceKey = keyFor(invoiceClient);
+    const paymentKey = keyFor(paymentClient);
+    if (invoiceKey === paymentKey || cards.has(payment.id)) continue;
+    cards.set(payment.id, invoiceKey);
+  }
+
+  return cards;
 }
 
 function inDateRange(date: string, filters: FilterState): boolean {
@@ -113,11 +132,14 @@ export function buildClientLedgers(
 ): ClientLedger[] {
   const groups = new Map<string, { payerKey: string; clients: Set<string>; lines: DraftLine[] }>();
   const seen = new Set<string>();
+  const paymentCards = matchedPaymentCards(records, payerKeyMap);
 
   const consider = (line: DraftLine) => {
     const client = line.client.trim();
     if (!client) return;
-    const payerKey = resolvePayerKey(normalizeClient(client), payerKeyMap);
+    const ownKey = resolvePayerKey(normalizeClient(client), payerKeyMap);
+    const payerKey =
+      line.kind === "payment" ? (paymentCards.get(line.id) ?? ownKey) : ownKey;
     if (!documentVisible({ ...line, client }, payerKey, filters)) return;
     const dedupeKey = `${line.kind}:${line.id}`;
     if (seen.has(dedupeKey)) return;

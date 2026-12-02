@@ -77,6 +77,15 @@ export function canonicalPayerKey(typed: string, map: PayerKeyMap): string {
   return map.get(folded) ?? folded;
 }
 
+/** True when the typed key is this client's own name or default key. */
+export function isSelfPayerKey(clientName: string, payerKey: string, map: PayerKeyMap = new Map()): boolean {
+  const clientNormalized = normalizeClient(clientName);
+  const trimmedKey = payerKey.trim();
+  if (!trimmedKey) return false;
+  if (normalizeClient(trimmedKey) === clientNormalized) return true;
+  return canonicalPayerKey(trimmedKey, map) === clientNormalized;
+}
+
 export async function setClientPayerKey(clientName: string, payerKey: string) {
   const db = getDb();
   const clientNormalized = normalizeClient(clientName);
@@ -84,6 +93,7 @@ export async function setClientPayerKey(clientName: string, payerKey: string) {
   if (!trimmedKey) throw new Error(hr.clientKeys.saveFailed);
 
   const map = await loadPayerKeyMap();
+  if (isSelfPayerKey(clientName, trimmedKey, map)) throw new Error(hr.clientKeys.selfKey);
   const canonical = canonicalPayerKey(trimmedKey, map);
   const now = new Date();
   await db.clientPayerKeys.put({

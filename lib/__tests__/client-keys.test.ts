@@ -57,6 +57,19 @@ describe("payer key links", () => {
     expect(clientB?.linked[0]?.resettable).toBe(true);
   });
 
+  it("rejects a client connecting to its own name", async () => {
+    await expect(setClientPayerKey("Client A", "Client A")).rejects.toThrow(
+      "Klijent se ne može povezati sam sa sobom.",
+    );
+    await expect(setClientPayerKey("Client A", "CLIENT A")).rejects.toThrow(
+      "Klijent se ne može povezati sam sa sobom.",
+    );
+    const data = await getSessionClientKeys("s1");
+    const clientA = data.clients.find((client) => client.name === "Client A");
+    expect(clientA?.isCustomKey).toBe(false);
+    expect(clientA?.linked).toEqual([]);
+  });
+
   it("follows the other client's existing key", async () => {
     await setClientPayerKey("Client B", "HORWATH");
     await setClientPayerKey("Client A", "Client B");

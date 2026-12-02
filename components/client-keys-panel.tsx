@@ -6,8 +6,10 @@ import { KeyRound, Loader2, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { hr } from "@/lib/i18n/hr";
+import { normalizeClient } from "@/lib/clients/payer-keys";
 import {
   getSessionClientKeys,
+  isSelfPayerKey,
   removeClientPayerKey,
   removeClientPayerKeys,
   setClientPayerKey,
@@ -50,6 +52,10 @@ type ClientKeysPanelProps = {
 };
 
 const DISMISSED_SUGGESTIONS_KEY = "invoicematch-dismissed-suggestions";
+
+function payerKeyListId(sessionId: string, clientName: string) {
+  return `payer-keys-${sessionId}-${encodeURIComponent(clientName)}`;
+}
 
 function parseDismissedSuggestions(raw: string | null): string[] {
   if (!raw) return [];
@@ -109,6 +115,7 @@ export function ClientKeysPanel({
   const [newAliasName, setNewAliasName] = useState("");
   const [newAliasKey, setNewAliasKey] = useState("");
   const [listSearch, setListSearch] = useState("");
+  const [showUnpaired, setShowUnpaired] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [skippedSuggestionNames, setSkippedSuggestionNames] = useState<Record<string, string[]>>({});
   const [dismissedSuggestions, setDismissedSuggestions] = useState<string[]>([]);
@@ -145,48 +152,63 @@ export function ClientKeysPanel({
     void load(true);
   }, [load]);
 
+  const pairedPayerKeys = useMemo(
+    () => new Set(groups.filter((group) => group.clients.length > 1).map((group) => group.payerKey)),
+    [groups],
+  );
+
   const filteredClients = useMemo(
     () =>
-      clients.filter((client) =>
-        matchesListSearch(listSearch, [
+      clients.filter((client) => {
+        if (showUnpaired && (client.linked ?? []).length > 0) return false;
+        return matchesListSearch(listSearch, [
           client.name,
           client.normalized,
           client.payerKey,
           draftKeys[client.name],
           ...(client.linked ?? []).map((link) => link.name),
-        ]),
-      ),
-    [clients, draftKeys, listSearch],
+        ]);
+      }),
+    [clients, draftKeys, listSearch, showUnpaired],
   );
 
   const filteredGroups = useMemo(
     () =>
-      groups.filter(
-        (g) =>
-          g.clients.length > 1 &&
-          (matchesListSearch(listSearch, [g.payerKey]) ||
-            g.clients.some((c) => matchesListSearch(listSearch, [c]))),
-      ),
-    [groups, listSearch],
+      showUnpaired
+        ? []
+        : groups.filter(
+            (g) =>
+              g.clients.length > 1 &&
+              (matchesListSearch(listSearch, [g.payerKey]) ||
+                g.clients.some((c) => matchesListSearch(listSearch, [c]))),
+          ),
+    [groups, listSearch, showUnpaired],
   );
 
-  const filteredExtraAliases = useMemo(
-    () =>
-      extraAliases.filter((alias) =>
-        matchesListSearch(listSearch, [alias.name, alias.payerKey]),
-      ),
-    [extraAliases, listSearch],
-  );
+  const filteredExtraAliases = useMemo(() => {
+    const aliasesOnKey = new Map<string, number>();
+    for (const alias of extraAliases) {
+      aliasesOnKey.set(alias.payerKey, (aliasesOnKey.get(alias.payerKey) ?? 0) + 1);
+    }
+    return extraAliases.filter((alias) => {
+      const sharesKey =
+        pairedPayerKeys.has(alias.payerKey) || (aliasesOnKey.get(alias.payerKey) ?? 0) > 1;
+      if (showUnpaired && sharesKey) return false;
+      return matchesListSearch(listSearch, [alias.name, alias.payerKey]);
+    });
+  }, [extraAliases, listSearch, pairedPayerKeys, showUnpaired]);
 
   const saveMapping = async (clientName: string, payerKey: string) => {
     const trimmedKey = payerKey.trim();
-    if (!trimmedKey) return;
+    if (!trimmedKey) return false;
+    if (isSelfPayerKey(clientName, trimmedKey)) return false;
 
     setSaving(clientName);
     try {
       await setClientPayerKey(clientName, trimmedKey);
       await load();
       onKeysChanged?.();
+      return true;
     } finally {
       setSaving(null);
     }
@@ -199,7 +221,8 @@ export function ClientKeysPanel({
     const key = newAliasKey.trim();
     if (!name || !key) return;
 
-    await saveMapping(name, key);
+    const saved = await saveMapping(name, key);
+    if (!saved) return;
     setNewAliasName("");
     setNewAliasKey("");
   };
@@ -242,6 +265,7 @@ export function ClientKeysPanel({
     setSaving(`suggest:${suggestion.payerKey}`);
     try {
       for (const name of names) {
+        if (isSelfPayerKey(name, suggestion.payerKey)) continue;
         await setClientPayerKey(name, suggestion.payerKey);
       }
       if (names.length < suggestion.clients.length) dismissSuggestion(suggestion);
@@ -374,7 +398,16 @@ export function ClientKeysPanel({
           value={listSearch}
           onChange={(e) => setListSearch(e.target.value)}
         />
-        {listSearch.trim() ? (
+        <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <input
+            type="checkbox"
+            className="size-3.5"
+            checked={showUnpaired}
+            onChange={(e) => setShowUnpaired(e.target.checked)}
+          />
+          {hr.clientKeys.showUnpaired}
+        </label>
+        {listSearch.trim() || showUnpaired ? (
           <p className="text-xs text-muted-foreground">
             {hr.clientKeys.showingClients(filteredClients.length, clients.length)}
           </p>
@@ -430,10 +463,15 @@ export function ClientKeysPanel({
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden pr-0.5">
           {filteredClients.length === 0 ? (
             <p className="py-8 text-center text-xs text-muted-foreground">
-              {hr.clientKeys.noFilterResults}
+              {showUnpaired && !listSearch.trim()
+                ? hr.clientKeys.noUnpaired
+                : hr.clientKeys.noFilterResults}
             </p>
           ) : (
-            filteredClients.map((client) => (
+            filteredClients.map((client) => {
+              const draftKey = draftKeys[client.name] ?? "";
+              const selfDraft = isSelfPayerKey(client.name, draftKey);
+              return (
               <div key={client.name} className="space-y-1.5 rounded border p-2">
                 <p className="truncate text-xs font-medium" title={client.name}>
                   {client.name}
@@ -476,10 +514,10 @@ export function ClientKeysPanel({
                 )}
                 <div className="flex gap-1">
                   <Input
-                    list={`payer-keys-${sessionId}`}
+                    list={payerKeyListId(sessionId, client.name)}
                     className="h-7 text-xs"
                     placeholder={hr.clientKeys.keyPlaceholder}
-                    value={draftKeys[client.name] ?? ""}
+                    value={draftKey}
                     onChange={(e) =>
                       setDraftKeys((d) => ({ ...d, [client.name]: e.target.value }))
                     }
@@ -487,7 +525,7 @@ export function ClientKeysPanel({
                   <Button
                     size="sm"
                     className="h-7 shrink-0 px-2 text-xs"
-                    disabled={saving === client.name || !(draftKeys[client.name] ?? "").trim()}
+                    disabled={saving === client.name || !draftKey.trim() || selfDraft}
                     onClick={() => saveKey(client.name)}
                   >
                     {saving === client.name ? (
@@ -497,6 +535,16 @@ export function ClientKeysPanel({
                     )}
                   </Button>
                 </div>
+                {selfDraft && (
+                  <p className="text-[11px] text-destructive">{hr.clientKeys.selfKey}</p>
+                )}
+                <datalist id={payerKeyListId(sessionId, client.name)}>
+                  {allPayerKeys
+                    .filter((key) => normalizeClient(key) !== client.normalized)
+                    .map((key) => (
+                      <option key={key} value={key} />
+                    ))}
+                </datalist>
                 {client.isCustomKey && (
                   <button
                     type="button"
@@ -507,7 +555,8 @@ export function ClientKeysPanel({
                   </button>
                 )}
               </div>
-            ))
+              );
+            })
           )}
 
           {filteredExtraAliases.length > 0 && (
@@ -543,10 +592,15 @@ export function ClientKeysPanel({
         </div>
       </div>
 
-      <datalist id={`payer-keys-${sessionId}`}>
-        {allPayerKeys.map((k) => (
-          <option key={k} value={k} />
-        ))}
+      <datalist id={`payer-keys-${sessionId}-alias`}>
+        {allPayerKeys
+          .filter(
+            (key) =>
+              !newAliasName.trim() || normalizeClient(key) !== normalizeClient(newAliasName),
+          )
+          .map((key) => (
+            <option key={key} value={key} />
+          ))}
       </datalist>
 
       <div className="shrink-0 space-y-2 rounded-lg border border-dashed p-3">
@@ -563,7 +617,7 @@ export function ClientKeysPanel({
         />
         <div className="flex gap-1">
           <Input
-            list={`payer-keys-${sessionId}`}
+            list={`payer-keys-${sessionId}-alias`}
             className="h-7 text-xs"
             placeholder={hr.clientKeys.keyPlaceholder}
             value={newAliasKey}
@@ -572,7 +626,12 @@ export function ClientKeysPanel({
           <Button
             size="sm"
             className="h-7 shrink-0 px-2 text-xs"
-            disabled={saving === "__new__" || !newAliasName.trim() || !newAliasKey.trim()}
+            disabled={
+              saving === "__new__" ||
+              !newAliasName.trim() ||
+              !newAliasKey.trim() ||
+              isSelfPayerKey(newAliasName, newAliasKey)
+            }
             onClick={() => {
               setSaving("__new__");
               void addAlias().finally(() => setSaving(null));
@@ -585,6 +644,9 @@ export function ClientKeysPanel({
             )}
           </Button>
         </div>
+        {isSelfPayerKey(newAliasName, newAliasKey) && (
+          <p className="text-[11px] text-destructive">{hr.clientKeys.selfKey}</p>
+        )}
       </div>
     </div>
   );
