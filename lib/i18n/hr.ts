@@ -323,6 +323,7 @@ export const hr = {
     save: "Spremi",
     reset: "Vrati na zadano",
     resetGroup: "Vrati grupu na zadano",
+    samePayer: "Isti ključ",
     saved: "Ključ spremljen",
     groups: "Grupe platioca",
     noGroups: "Svaki klijent ima vlastiti ključ. Dodijeli isti ključ više nazivima za grupiranje.",

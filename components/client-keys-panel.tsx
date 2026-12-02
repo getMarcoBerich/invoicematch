@@ -13,11 +13,17 @@ import {
   setClientPayerKey,
 } from "@/lib/services/client-keys";
 
+type LinkedClient = {
+  name: string;
+  resettable: boolean;
+};
+
 type ClientEntry = {
   name: string;
   normalized: string;
   payerKey: string;
   isCustomKey: boolean;
+  linked: LinkedClient[];
 };
 
 type PayerGroup = {
@@ -147,6 +153,7 @@ export function ClientKeysPanel({
           client.normalized,
           client.payerKey,
           draftKeys[client.name],
+          ...(client.linked ?? []).map((link) => link.name),
         ]),
       ),
     [clients, draftKeys, listSearch],
@@ -435,6 +442,37 @@ export function ClientKeysPanel({
                   <p className="truncate font-mono text-[11px] text-muted-foreground" title={client.payerKey}>
                     {client.payerKey}
                   </p>
+                )}
+                {(client.linked ?? []).length > 0 && (
+                  <div className="space-y-0.5">
+                    <p className="text-[10px] font-medium text-muted-foreground">
+                      {hr.clientKeys.samePayer}
+                    </p>
+                    <ul className="space-y-1">
+                      {(client.linked ?? []).map((link) => (
+                        <li key={link.name} className="min-w-0 text-[11px] text-muted-foreground">
+                          <p className="truncate" title={link.name}>
+                            {link.name}
+                            {!sessionClientNames.has(link.name) && (
+                              <span className="ml-1 text-[10px] italic">
+                                ({hr.clientKeys.aliasOutsideImport})
+                              </span>
+                            )}
+                          </p>
+                          {link.resettable && (
+                            <button
+                              type="button"
+                              className="text-[11px] underline hover:text-foreground"
+                              disabled={saving === link.name}
+                              onClick={() => resetKey(link.name)}
+                            >
+                              {hr.clientKeys.reset}
+                            </button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 )}
                 <div className="flex gap-1">
                   <Input

@@ -7,6 +7,27 @@ import { suggestPayerKeys } from "@/lib/clients/suggest-keys";
 import { hr } from "@/lib/i18n/hr";
 import { getDb } from "@/lib/storage/db";
 
+export type LinkedClient = {
+  name: string;
+  resettable: boolean;
+};
+
+/** Other names that resolve to the same payer key, so a link is visible from both sides. */
+export function linkedClientsFor(
+  clientName: string,
+  payerKey: string,
+  groups: { payerKey: string; clients: string[] }[],
+  map: PayerKeyMap,
+): LinkedClient[] {
+  const names = groups.find((group) => group.payerKey === payerKey)?.clients ?? [];
+  return names
+    .filter((name) => name !== clientName)
+    .map((name) => ({
+      name,
+      resettable: map.has(normalizeClient(name)),
+    }));
+}
+
 function buildSessionPayerGroups(sessionClients: string[], map: PayerKeyMap) {
   const sessionNormalized = new Set(sessionClients.map(normalizeClient));
   const relevantPayerKeys = new Set<string>();
@@ -47,20 +68,31 @@ export async function loadPayerKeyMap(): Promise<PayerKeyMap> {
   return new Map(rows.map((r) => [r.clientNormalized, r.payerKey]));
 }
 
+/** Match a typed key to an existing payer, otherwise store the normalized name. */
+export function canonicalPayerKey(typed: string, map: PayerKeyMap): string {
+  const folded = normalizeClient(typed);
+  for (const key of new Set(map.values())) {
+    if (normalizeClient(key) === folded) return key;
+  }
+  return map.get(folded) ?? folded;
+}
+
 export async function setClientPayerKey(clientName: string, payerKey: string) {
   const db = getDb();
   const clientNormalized = normalizeClient(clientName);
   const trimmedKey = payerKey.trim();
   if (!trimmedKey) throw new Error(hr.clientKeys.saveFailed);
 
+  const map = await loadPayerKeyMap();
+  const canonical = canonicalPayerKey(trimmedKey, map);
   const now = new Date();
   await db.clientPayerKeys.put({
     clientNormalized,
-    payerKey: trimmedKey,
+    payerKey: canonical,
     updatedAt: now,
   });
 
-  return { clientNormalized, payerKey: trimmedKey };
+  return { clientNormalized, payerKey: canonical };
 }
 
 export async function removeClientPayerKey(clientName: string) {
@@ -113,7 +145,13 @@ export async function getSessionClientKeys(sessionId: string) {
     const normalized = normalizeClient(name);
     const payerKey = map.get(normalized) ?? normalized;
     const isCustomKey = map.has(normalized);
-    return { name, normalized, payerKey, isCustomKey };
+    return {
+      name,
+      normalized,
+      payerKey,
+      isCustomKey,
+      linked: linkedClientsFor(name, payerKey, groups, map),
+    };
   });
 
   return {
