@@ -25,7 +25,7 @@ export const hr = {
     mergeSession: "Spoji sesiju",
     mergeSessionTitle: "Spoji sesije",
     mergeSessionDescription: (intoName: string, fromName: string) =>
-      `Računi, uplate i uparivanja iz „${fromName}” dodaju se u „${intoName}”. Sesija „${fromName}” se zatim uklanja. Isti broj računa i ista uplata ostaju jednom. Neupareni zapisi ostaju.`,
+      `Računi, uplate i uparivanja iz „${fromName}” dodaju se u „${intoName}”. Sesija „${fromName}” se zatim uklanja. Isti broj računa i ista uplata ostaju oba. Neupareni zapisi ostaju.`,
     mergeSessionPick: "Sesija koja se dodaje",
     mergeSessionConfirm: "Spoji",
     mergeSessionBusy: "Spajanje…",
@@ -107,12 +107,11 @@ export const hr = {
     updateExcel: "Ažuriraj Excel",
     updateExcelTitle: "Ažuriraj sesiju iz Excela",
     updateExcelDescription: (filename: string) =>
-      `Datoteka ${filename} istog je formata. Novi računi i uplate se dodaju. Račun s istim brojem se ažurira. Postojeći zapisi i uparivanja ostaju, i kad nisu upareni.`,
+      `Datoteka ${filename} istog je formata. Svi računi i uplate iz datoteke se dodaju. Postojeći zapisi se ne mijenjaju, i kad nisu upareni.`,
     updateExcelFailed: "Ažuriranje nije uspjelo",
     updateExcelEmpty: "Datoteka nema računa ni uplata.",
     updateExcelAddedInvoices: (n: number) => `Novi računi: ${n}`,
     updateExcelAddedPayments: (n: number) => `Nove uplate: ${n}`,
-    updateExcelChangedInvoices: (n: number) => `Ažurirani računi: ${n}`,
     updateExcelConfirm: "Ažuriraj",
     updateExcelBusy: "Ažuriranje…",
     rerunMatch: "Automatsko uparivanje",

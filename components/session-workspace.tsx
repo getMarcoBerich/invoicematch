@@ -803,7 +803,6 @@ export function SessionWorkspace({ sessionId }: { sessionId: string }) {
             <ul className="space-y-1 text-sm">
               <li>{hr.workspace.updateExcelAddedInvoices(updatePreview.counts.addedInvoices)}</li>
               <li>{hr.workspace.updateExcelAddedPayments(updatePreview.counts.addedPayments)}</li>
-              <li>{hr.workspace.updateExcelChangedInvoices(updatePreview.counts.updatedInvoices)}</li>
             </ul>
           ) : null}
           {updatePreview && updatePreview.warnings.length > 0 ? (
