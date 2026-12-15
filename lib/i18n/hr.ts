@@ -3,7 +3,7 @@ export const hr = {
     title: "Uparivanje računa",
     description: "Usporedi izdane račune s bankovnim uplatama iz Excel datoteke",
     versionLabel: "verzija",
-    version: "1.0.1 (15.12.2026.)",
+    version: "1.0.2 (15.12.2026.)",
   },
   upload: {
     dropHere: "Povuci Excel datoteku ovdje",
