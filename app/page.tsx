@@ -14,7 +14,10 @@ export default function HomePage() {
               <p className="text-xs text-muted-foreground">{hr.app.description}</p>
             </div>
           </div>
-          <p className="shrink-0 text-base font-medium">{hr.app.version}</p>
+          <div className="shrink-0 text-right text-base font-medium leading-tight text-muted-foreground">
+            <p className="text-[10pt]">{hr.app.versionLabel}</p>
+            <p>{hr.app.version}</p>
+          </div>
         </div>
       </header>
 
