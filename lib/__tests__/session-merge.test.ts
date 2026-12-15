@@ -6,7 +6,7 @@ import { getSessionRecords, importExcelFile, listSessionSummaries, mergeSessions
 import { clearAllData, getDb } from "@/lib/storage/db";
 
 describe("mergeSessions", () => {
-  it("keeps both sessions' rows, collapses the same invoice and payment, and removes the source session", async () => {
+  it("keeps both sessions' rows, including the same invoice and payment, and removes the source session", async () => {
     await clearAllData();
     const first = await importExcelFile(
       "prva.xlsx",
@@ -36,17 +36,20 @@ describe("mergeSessions", () => {
 
     const after = await getSessionRecords(first.sessionId);
     const numbers = after.records.flatMap((row) => (row.invoice ? [row.invoice.invoiceNumber] : []));
-    expect(numbers.filter((number) => number === "12/2026")).toHaveLength(1);
+    expect(numbers.filter((number) => number === "12/2026")).toHaveLength(2);
     expect(numbers).toContain("13/2026");
     expect(numbers).toContain("99/2026");
     expect(
       after.records.filter((row) => row.payment?.description === "Uplata 12/2026"),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
     expect(after.records.some((row) => row.payment?.description === "Djelomično")).toBe(true);
     expect(after.records.some((row) => row.payment?.description === "Uplata 99/2026")).toBe(true);
     const kept = after.records.find((row) => row.invoice?.id === invoice!.id);
     expect(kept?.matchId).toBeTruthy();
     expect(kept?.payment?.id).toBe(payment!.id);
+    const added = after.records.find((row) => row.invoice?.id === otherInvoice!.id);
+    expect(added?.matchId).toBeTruthy();
+    expect(added?.payment?.id).toBe(otherPayment!.id);
     expect(await getDb().importSessions.get(second.sessionId)).toBeUndefined();
     expect(await listSessionSummaries()).toHaveLength(1);
   });

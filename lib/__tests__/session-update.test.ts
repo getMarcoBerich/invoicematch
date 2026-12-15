@@ -38,42 +38,25 @@ function parsed(invoices: ParsedInvoice[], payments: ParsedPayment[]): ParseResu
 }
 
 describe("planSessionUpdate", () => {
-  it("adds new rows and updates the same invoice number without dropping rows missing from the file", () => {
+  it("adds every incoming invoice and payment without changing rows already in the session", () => {
     const plan = planSessionUpdate({
       sessionId: "s1",
       filename: "novo.xlsx",
-      invoices: [
-        {
-          id: "inv-1",
-          invoiceNumber: "1/2026",
-          invoiceDate: "2026-01-01",
-          client: "Klijent",
-          baseAmount: 100,
-          vat: 25,
-          total: 125,
-        },
-      ],
-      payments: [
-        { id: "pay-kept", rowHash: "old" },
-        { id: "pay-gone", rowHash: "gone" },
-      ],
       parsed: parsed(
         [invoice({ invoiceNumber: "1/2026", total: 200, rowHash: "changed" }), invoice({ invoiceNumber: "2/2026" })],
-        [payment({ rowHash: "new" })],
+        [payment({ rowHash: "old" }), payment({ rowHash: "new" })],
       ),
     });
 
     expect(plan.counts).toEqual({
-      addedInvoices: 1,
-      addedPayments: 1,
-      updatedInvoices: 1,
+      addedInvoices: 2,
+      addedPayments: 2,
     });
-    expect(plan.invoiceUpdates[0]?.id).toBe("inv-1");
-    expect(plan.invoiceAdds.map((row) => row.invoiceNumber)).toEqual(["2/2026"]);
-    expect(plan.paymentAdds.map((row) => row.rowHash)).toEqual(["new"]);
+    expect(plan.invoiceAdds.map((row) => row.invoiceNumber)).toEqual(["1/2026", "2/2026"]);
+    expect(plan.paymentAdds.map((row) => row.rowHash)).toEqual(["old", "new"]);
   });
 
-  it("keeps the existing match when a later workbook changes that invoice and adds a row", async () => {
+  it("keeps the existing invoice and match and adds the later workbook copy beside it", async () => {
     await clearAllData();
     const original = await workbook([
       ["12/2026", "15.01.2026", "Klijent 1", 1000, "", "", "15.01.2026", 1000, "Klijent 1", "Uplata 12/2026"],
@@ -92,17 +75,19 @@ describe("planSessionUpdate", () => {
     ]);
     const preview = await previewSessionUpdate(imported.sessionId, "drugo.xlsx", next);
 
-    expect(preview.counts.addedInvoices).toBe(1);
-    expect(preview.counts.addedPayments).toBe(1);
-    expect(preview.counts.updatedInvoices).toBe(1);
-    expect(preview.invoiceUpdates[0]?.id).toBe(invoice!.id);
+    expect(preview.counts.addedInvoices).toBe(2);
+    expect(preview.counts.addedPayments).toBe(2);
 
     await applySessionUpdate(preview);
     const after = await getSessionRecords(imported.sessionId);
-    const updated = after.records.find((row) => row.invoice?.id === invoice!.id);
-    expect(updated?.invoice?.total).toBe(1100);
-    expect(updated?.matchId).toBeTruthy();
-    expect(updated?.payment?.id).toBe(payment!.id);
+    const kept = after.records.find((row) => row.invoice?.id === invoice!.id);
+    expect(kept?.invoice?.total).toBe(1000);
+    expect(kept?.matchId).toBeTruthy();
+    expect(kept?.payment?.id).toBe(payment!.id);
+    const copies = after.records.filter((row) => row.invoice?.invoiceNumber === "12/2026");
+    expect(copies).toHaveLength(2);
+    expect(copies.some((row) => row.invoice?.total === 1100 && row.invoice.id !== invoice!.id)).toBe(true);
+    expect(after.records.filter((row) => row.payment?.description === "Uplata 12/2026")).toHaveLength(2);
     expect(after.records.some((row) => row.invoice?.invoiceNumber === "99/2026")).toBe(true);
     expect(after.records.some((row) => row.invoice?.invoiceNumber === "13/2026")).toBe(true);
     expect(after.records.some((row) => row.payment?.description === "Djelomično")).toBe(true);
