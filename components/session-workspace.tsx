@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Download, FileSpreadsheet, GitMerge, Loader2, Pencil, RefreshCw, Trash2, Unlink } from "lucide-react";
+import { ArrowLeft, Download, FileSpreadsheet, GitMerge, Loader2, Pencil, RefreshCw, Trash2, Undo2, Unlink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -49,7 +49,7 @@ import { hr } from "@/lib/i18n/hr";
 import { buildClientLedgers, buildOpenItems, ledgerTotals } from "@/lib/ledger";
 import { closeCallsFromRecords } from "@/lib/matching/close-calls";
 import { buildReviewQueue, filterReviewItems, reviewItemAsRecord } from "@/lib/matching/review-queue";
-import { runAutoMatch, unlinkAllMatches, unlinkMatch, createManualMatch } from "@/lib/matching/engine";
+import { canUndoMatch, createManualMatch, runAutoMatch, undoLastMatch, unlinkAllMatches, unlinkMatch } from "@/lib/matching/engine";
 import { getSessionClientKeys } from "@/lib/services/client-keys";
 import {
   deleteSession,
@@ -98,6 +98,8 @@ export function SessionWorkspace({ sessionId }: { sessionId: string }) {
   const [dialog, setDialog] = useState<DialogState>(null);
   const [matching, setMatching] = useState(false);
   const [unlinkingAll, setUnlinkingAll] = useState(false);
+  const [canUndo, setCanUndo] = useState(false);
+  const [undoing, setUndoing] = useState(false);
   const [unlinkAllOpen, setUnlinkAllOpen] = useState(false);
   const [unlinkIds, setUnlinkIds] = useState<string[]>([]);
   const [matchActivated, setMatchActivated] = useState(false);
@@ -119,16 +121,19 @@ export function SessionWorkspace({ sessionId }: { sessionId: string }) {
   const load = useCallback(async () => {
     setError(null);
     try {
-      const [recordsData, keysData] = await Promise.all([
+      const [recordsData, keysData, undoable] = await Promise.all([
         getSessionRecords(sessionId),
         getSessionClientKeys(sessionId),
+        canUndoMatch(sessionId),
       ]);
       setData(recordsData);
       setPayerKeyMap(buildPayerKeyMapFromApi(keysData));
+      setCanUndo(undoable);
     } catch (err) {
       setError(err instanceof Error ? err.message : hr.workspace.loadFailed);
       setData(null);
       setPayerKeyMap(new Map());
+      setCanUndo(false);
     } finally {
       setLoading(false);
     }
@@ -199,6 +204,18 @@ export function SessionWorkspace({ sessionId }: { sessionId: string }) {
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : hr.api.linkFailed);
+    }
+  };
+
+  const handleUndo = async () => {
+    setUndoing(true);
+    try {
+      await undoLastMatch(sessionId);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : hr.workspace.undoFailed);
+    } finally {
+      setUndoing(false);
     }
   };
 
@@ -404,6 +421,15 @@ export function SessionWorkspace({ sessionId }: { sessionId: string }) {
               <Unlink className={compactMatchButton ? "size-4" : "size-5"} />
             )}
             {unlinkingAll ? hr.workspace.unlinkingAll : hr.workspace.unlinkAll}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!canUndo || undoing || matching || unlinkingAll}
+            onClick={() => void handleUndo()}
+          >
+            {undoing ? <Loader2 className="size-4 animate-spin" /> : <Undo2 className="size-4" />}
+            {undoing ? hr.workspace.undoing : hr.workspace.undo}
           </Button>
           <Button
             variant="outline"

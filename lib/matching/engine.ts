@@ -2,7 +2,7 @@ import { hr } from "@/lib/i18n/hr";
 import { isOpenAmount, openAmountFor, roundMoney } from "@/lib/matching/allocate";
 import { buildAutoMatchPlan, type AutoMatchPlan } from "@/lib/matching/plan";
 import { loadPayerKeyMap } from "@/lib/services/client-keys";
-import { getDb } from "@/lib/storage/db";
+import { getDb, type MatchAuditRow } from "@/lib/storage/db";
 import { nanoid } from "nanoid";
 
 export type { AutoMatchPlan } from "@/lib/matching/plan";
@@ -18,19 +18,95 @@ export async function planAutoMatch(sessionId: string, threshold = 75): Promise<
   return buildAutoMatchPlan(sessionInvoices, sessionPayments, existingMatches, payerKeyMap, threshold);
 }
 
+function auditStepKey(audit: MatchAuditRow) {
+  const batch = audit.meta?.batch;
+  if (typeof batch === "string") return batch;
+  return `legacy:${audit.at.getTime()}`;
+}
+
+async function writeMatchAudit(
+  entry: {
+    matchId: string | null;
+    sessionId: string;
+    action: MatchAuditRow["action"];
+    at: Date;
+    batch: string;
+    meta?: Record<string, unknown>;
+  },
+) {
+  const db = getDb();
+  await db.matchAudits.add({
+    id: nanoid(),
+    matchId: entry.matchId,
+    sessionId: entry.sessionId,
+    action: entry.action,
+    at: entry.at,
+    meta: { ...entry.meta, batch: entry.batch },
+  });
+}
+
+export async function canUndoMatch(sessionId: string) {
+  const db = getDb();
+  const audits = await db.matchAudits.where("sessionId").equals(sessionId).toArray();
+  return pendingUndoSteps(audits).length > 0;
+}
+
+function pendingUndoSteps(audits: MatchAuditRow[]) {
+  const undone = new Set(
+    audits.flatMap((audit) =>
+      audit.meta?.undo === true && typeof audit.meta.undoneStep === "string"
+        ? [audit.meta.undoneStep]
+        : [],
+    ),
+  );
+  return audits.filter((audit) => audit.meta?.undo !== true && !undone.has(auditStepKey(audit)));
+}
+
+export async function undoLastMatch(sessionId: string) {
+  const db = getDb();
+  const audits = await db.matchAudits.where("sessionId").equals(sessionId).toArray();
+  const pending = pendingUndoSteps(audits).sort((a, b) => b.at.getTime() - a.at.getTime());
+  const latest = pending[0];
+  if (!latest) throw new Error(hr.workspace.nothingToUndo);
+
+  const step = auditStepKey(latest);
+  const entries = pending.filter((audit) => auditStepKey(audit) === step);
+  const now = new Date();
+  const batch = nanoid();
+
+  await db.transaction("rw", [db.matches, db.matchAudits], async () => {
+    for (const entry of entries) {
+      if (!entry.matchId) continue;
+      const match = await db.matches.get(entry.matchId);
+      if (!match || match.sessionId !== sessionId) continue;
+      const reactivate = entry.action === "unlinked" || entry.action === "overridden";
+      await db.matches.update(entry.matchId, { active: reactivate });
+      await writeMatchAudit({
+        matchId: entry.matchId,
+        sessionId,
+        action: reactivate ? "relinked" : "unlinked",
+        at: now,
+        batch,
+        meta: { undo: true, undoneStep: step },
+      });
+    }
+  });
+}
+
 export async function applyAutoMatchPlan(sessionId: string, plan: AutoMatchPlan) {
   const db = getDb();
   const now = new Date();
+  const batch = nanoid();
 
   await db.transaction("rw", [db.matches, db.matchAudits], async () => {
     for (const removal of plan.toRemove) {
       await db.matches.update(removal.matchId, { active: false });
-      await db.matchAudits.add({
-        id: nanoid(),
+      await writeMatchAudit({
         matchId: removal.matchId,
         sessionId,
         action: "unlinked",
         at: now,
+        batch,
         meta: {
           invoiceId: removal.invoiceId,
           paymentId: removal.paymentId,
@@ -52,12 +128,12 @@ export async function applyAutoMatchPlan(sessionId: string, plan: AutoMatchPlan)
         createdAt: now,
         active: true,
       });
-      await db.matchAudits.add({
-        id: nanoid(),
+      await writeMatchAudit({
         matchId,
         sessionId,
         action: "created",
         at: now,
+        batch,
         meta: { type: "auto", confidence: match.confidence, allocatedAmount: match.allocatedAmount },
       });
     }
@@ -105,6 +181,7 @@ export async function createManualMatch(
 
   const allocatedAmount = roundMoney(Math.min(invoiceOpen, paymentOpen));
   const matchId = nanoid();
+  const batch = nanoid();
   await db.matches.add({
     id: matchId,
     sessionId,
@@ -117,12 +194,12 @@ export async function createManualMatch(
     createdAt: now,
     active: true,
   });
-  await db.matchAudits.add({
-    id: nanoid(),
+  await writeMatchAudit({
     matchId,
     sessionId,
     action: "created",
     at: now,
+    batch,
     meta: { type: status },
   });
 
@@ -138,12 +215,12 @@ export async function unlinkMatch(sessionId: string, matchId: string) {
 
   await db.matches.update(matchId, { active: false });
 
-  await db.matchAudits.add({
-    id: nanoid(),
+  await writeMatchAudit({
     matchId,
     sessionId,
     action: "unlinked",
     at: now,
+    batch: nanoid(),
     meta: { invoiceId: match.invoiceId, paymentId: match.paymentId },
   });
 }
@@ -158,16 +235,17 @@ export async function unlinkAllMatches(sessionId: string, matchIds?: string[]) {
     .equals(sessionId)
     .filter((match) => match.active && (selected === null || selected.has(match.id)))
     .toArray();
+  const batch = nanoid();
 
   await db.transaction("rw", [db.matches, db.matchAudits], async () => {
     for (const match of active) {
       await db.matches.update(match.id, { active: false });
-      await db.matchAudits.add({
-        id: nanoid(),
+      await writeMatchAudit({
         matchId: match.id,
         sessionId,
         action: "unlinked",
         at: now,
+        batch,
         meta: { invoiceId: match.invoiceId, paymentId: match.paymentId, scope: selected ? "visible" : "all" },
       });
     }
@@ -187,15 +265,16 @@ export async function overrideMatch(
 
   const oldMatch = await db.matches.get(oldMatchId);
   if (!oldMatch || oldMatch.sessionId !== sessionId) throw new Error(hr.api.matchNotFound);
+  const batch = nanoid();
 
   await db.matches.update(oldMatchId, { active: false });
 
-  await db.matchAudits.add({
-    id: nanoid(),
+  await writeMatchAudit({
     matchId: oldMatchId,
     sessionId,
     action: "overridden",
     at: now,
+    batch,
     meta: {
       oldInvoiceId: oldMatch.invoiceId,
       oldPaymentId: oldMatch.paymentId,
@@ -215,12 +294,12 @@ export async function overrideMatch(
 
   for (const m of otherActive) {
     await db.matches.update(m.id, { active: false });
-    await db.matchAudits.add({
-      id: nanoid(),
+    await writeMatchAudit({
       matchId: m.id,
       sessionId,
       action: "unlinked",
       at: now,
+      batch,
       meta: { reason: "override_conflict" },
     });
   }
@@ -239,12 +318,12 @@ export async function overrideMatch(
     createdAt: now,
     active: true,
   });
-  await db.matchAudits.add({
-    id: nanoid(),
+  await writeMatchAudit({
     matchId,
     sessionId,
     action: "relinked",
     at: now,
+    batch,
     meta: { replacedMatchId: oldMatchId },
   });
 

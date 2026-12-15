@@ -56,7 +56,7 @@ export const hr = {
       note: "Stupci između sekcija mogu biti prazni. Osnovica i PDV nisu potrebni, za uparivanje se koristi TOTAL. Aplikacija automatski prepoznaje stupce prema zaglavlju.",
     },
     usageGuide: {
-      title: "Kako koristiti aplikaciju",
+      title: "Kako koristiti aplikaciju (verzija 15.12.2026.)",
       description:
         "Kratki vodič od uvoza Excel datoteke do pregleda i izvoza uparenih zapisa.",
       steps: [
@@ -121,6 +121,10 @@ export const hr = {
       "Uparivanje pokreni tek nakon što su zajednički ključevi platioca pridruženi i predloženi ključevi razmotreni. Prijedloge i unos ključeva naći ćeš lijevo, u ploči Ključevi platioca: prijedlog potvrdi gumbom Primijeni, a ključ upiši uz naziv klijenta i spremi. Isti platitelj s različitim nazivima inače ostaje odvojen.",
     matchWarningConfirm: "Pokreni uparivanje",
     matchingInProgress: "Uparivanje u tijeku…",
+    undo: "Poništi",
+    undoing: "Poništavanje…",
+    undoFailed: "Poništavanje nije uspjelo",
+    nothingToUndo: "Nema radnje za poništiti",
     unlinkAll: "Razdvoji sve",
     unlinkingAll: "Razdvajanje u tijeku…",
     unlinkAllTitle: "Razdvoji sva uparivanja?",
