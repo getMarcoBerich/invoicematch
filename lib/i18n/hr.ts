@@ -2,6 +2,7 @@ export const hr = {
   app: {
     title: "Uparivanje računa",
     description: "Usporedi izdane račune s bankovnim uplatama iz Excel datoteke",
+    version: "verzija 1.0.1 (15.12.2026.)",
   },
   upload: {
     dropHere: "Povuci Excel datoteku ovdje",
@@ -56,7 +57,7 @@ export const hr = {
       note: "Stupci između sekcija mogu biti prazni. Osnovica i PDV nisu potrebni, za uparivanje se koristi TOTAL. Aplikacija automatski prepoznaje stupce prema zaglavlju.",
     },
     usageGuide: {
-      title: "Kako koristiti aplikaciju (verzija 15.12.2026.)",
+      title: "Kako koristiti aplikaciju",
       description:
         "Kratki vodič od uvoza Excel datoteke do pregleda i izvoza uparenih zapisa.",
       steps: [
