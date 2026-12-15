@@ -210,23 +210,15 @@ export async function parseExcelBuffer(buffer: ArrayBuffer | Buffer): Promise<Pa
   const invoices: ParsedInvoice[] = [];
   const payments: ParsedPayment[] = [];
   const warnings: string[] = [];
-  const seenInvoiceHashes = new Set<string>();
-  const seenPaymentHashes = new Set<string>();
 
   for (let row = headerRow + 1; row <= sheet.rowCount; row++) {
     const invoiceResult = parseInvoiceRow(sheet, row, layout);
     if (invoiceResult.warning) warnings.push(invoiceResult.warning);
-    if (invoiceResult.invoice && !seenInvoiceHashes.has(invoiceResult.invoice.rowHash)) {
-      seenInvoiceHashes.add(invoiceResult.invoice.rowHash);
-      invoices.push(invoiceResult.invoice);
-    }
+    if (invoiceResult.invoice) invoices.push(invoiceResult.invoice);
 
     const paymentResult = parsePaymentRow(sheet, row, layout);
     if (paymentResult.warning) warnings.push(paymentResult.warning);
-    if (paymentResult.payment && !seenPaymentHashes.has(paymentResult.payment.rowHash)) {
-      seenPaymentHashes.add(paymentResult.payment.rowHash);
-      payments.push(paymentResult.payment);
-    }
+    if (paymentResult.payment) payments.push(paymentResult.payment);
   }
 
   return {
