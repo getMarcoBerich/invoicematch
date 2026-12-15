@@ -53,6 +53,7 @@ import { canUndoMatch, createManualMatch, runAutoMatch, undoLastMatch, unlinkAll
 import { getSessionClientKeys } from "@/lib/services/client-keys";
 import {
   deleteSession,
+  deleteSessionEntries,
   getSessionDisplayName,
   getSessionRecords,
   listSessionSummaries,
@@ -99,6 +100,7 @@ export function SessionWorkspace({ sessionId }: { sessionId: string }) {
   const [matching, setMatching] = useState(false);
   const [unlinkingAll, setUnlinkingAll] = useState(false);
   const [canUndo, setCanUndo] = useState(false);
+  const [clientKeysVersion, setClientKeysVersion] = useState(0);
   const [undoing, setUndoing] = useState(false);
   const [unlinkAllOpen, setUnlinkAllOpen] = useState(false);
   const [unlinkIds, setUnlinkIds] = useState<string[]>([]);
@@ -216,6 +218,17 @@ export function SessionWorkspace({ sessionId }: { sessionId: string }) {
       setError(err instanceof Error ? err.message : hr.workspace.undoFailed);
     } finally {
       setUndoing(false);
+    }
+  };
+
+  const handleDeleteEntries = async (invoiceIds: string[], paymentIds: string[]) => {
+    try {
+      await deleteSessionEntries(sessionId, invoiceIds, paymentIds);
+      await load();
+      setClientKeysVersion((version) => version + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : hr.table.deleteSelectedFailed);
+      throw err;
     }
   };
 
@@ -434,7 +447,7 @@ export function SessionWorkspace({ sessionId }: { sessionId: string }) {
           <Button
             variant="outline"
             size="sm"
-            disabled={matching || unlinkingAll || updating || merging}
+            disabled={matching || unlinkingAll || updating || merging || undoing}
             onClick={() => {
               void listSessionSummaries()
                 .then((sessions) => {
@@ -591,6 +604,7 @@ export function SessionWorkspace({ sessionId }: { sessionId: string }) {
             <ClientKeysPanel
               sessionId={sessionId}
               onKeysChanged={load}
+              refreshToken={clientKeysVersion}
               suggestionsHost={suggestionsHost}
             />
           </div>
@@ -638,6 +652,7 @@ export function SessionWorkspace({ sessionId }: { sessionId: string }) {
                     onLinkPayment={(id) => setDialog({ mode: "link-payment", sourceId: id })}
                     onUnlink={handleUnlink}
                     onOverride={(record) => setDialog({ mode: "override", record })}
+                    onDeleteEntries={handleDeleteEntries}
                   />
                 </TabsContent>
               ),

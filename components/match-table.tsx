@@ -1,9 +1,17 @@
 "use client";
 
-import { useState } from "react";
-import { ChevronDown, ChevronRight, Link2, Unlink } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ChevronDown, ChevronRight, Link2, Loader2, Trash2, Unlink } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   Table,
   TableBody,
@@ -30,7 +38,14 @@ type MatchTableProps = {
   onLinkPayment?: (paymentId: string) => void;
   onUnlink?: (matchId: string) => void;
   onOverride?: (record: RecordRow) => void;
+  onDeleteEntries?: (invoiceIds: string[], paymentIds: string[]) => Promise<void>;
 };
+
+function recordKey(record: RecordRow) {
+  if (record.matchId) return `match:${record.matchId}`;
+  if (record.invoice) return `invoice:${record.invoice.id}`;
+  return `payment:${record.payment?.id ?? "none"}`;
+}
 
 function showSectionSplit(tabView: TabView | undefined) {
   return tabView === "all" || tabView === "matched";
@@ -101,7 +116,19 @@ export function MatchTable({
   onLinkPayment,
   onUnlink,
   onOverride,
+  onDeleteEntries,
 }: MatchTableProps) {
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  useEffect(() => {
+    const visible = new Set(records.map(recordKey));
+    setSelected((current) => {
+      const next = new Set([...current].filter((key) => visible.has(key)));
+      return next.size === current.size ? current : next;
+    });
+  }, [records]);
   if (records.length === 0) {
     return (
       <div className="flex h-48 items-center justify-center rounded-lg border border-dashed text-muted-foreground">
@@ -125,13 +152,61 @@ export function MatchTable({
   const paymentShadeClass = showDivider
     ? "bg-amber-500/5 group-hover:bg-amber-500/10 dark:bg-amber-500/10 dark:group-hover:bg-amber-500/15"
     : "";
+  const selectable = Boolean(onDeleteEntries);
+  const selectedRecords = records.filter((record) => selected.has(recordKey(record)));
+  const allSelected = records.length > 0 && selectedRecords.length === records.length;
+  const someSelected = selectedRecords.length > 0 && !allSelected;
+
+  const toggleAll = () => {
+    setSelected(allSelected ? new Set() : new Set(records.map(recordKey)));
+  };
+
+  const toggleOne = (key: string) => {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const confirmDelete = async () => {
+    if (!onDeleteEntries) return;
+    const invoiceIds = [
+      ...new Set(selectedRecords.flatMap((record) => (record.invoice ? [record.invoice.id] : []))),
+    ];
+    const paymentIds = [
+      ...new Set(selectedRecords.flatMap((record) => (record.payment ? [record.payment.id] : []))),
+    ];
+    setDeleting(true);
+    try {
+      await onDeleteEntries(invoiceIds, paymentIds);
+      setSelected(new Set());
+      setConfirmOpen(false);
+    } catch {
+      setConfirmOpen(false);
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   return (
+    <div className="space-y-2">
+      {selectable && selectedRecords.length > 0 && (
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-sm text-muted-foreground">{hr.table.selectedCount(selectedRecords.length)}</p>
+          <Button variant="destructive" size="sm" disabled={deleting} onClick={() => setConfirmOpen(true)}>
+            {deleting ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
+            {deleting ? hr.table.deletingSelected : hr.table.deleteSelected}
+          </Button>
+        </div>
+      )}
     <div className="rounded-md border [&_[data-slot=table-cell]]:align-middle [&_[data-slot=table-cell]]:px-1.5 [&_[data-slot=table-cell]]:py-1.5 [&_[data-slot=table-head]]:h-8 [&_[data-slot=table-head]]:align-middle [&_[data-slot=table-head]]:px-1.5">
       <Table>
         <TableHeader>
           {showDivider && (
             <TableRow className="border-b-0 hover:bg-transparent">
+              {selectable && <TableHead className="h-7 w-8 bg-background" />}
               <TableHead className="h-7 bg-background" />
               <TableHead
                 colSpan={4}
@@ -149,6 +224,20 @@ export function MatchTable({
             </TableRow>
           )}
           <TableRow>
+            {selectable && (
+              <TableHead className="w-8">
+                <input
+                  type="checkbox"
+                  aria-label={hr.table.selectAll}
+                  checked={allSelected}
+                  ref={(node) => {
+                    if (node) node.indeterminate = someSelected;
+                  }}
+                  disabled={deleting}
+                  onChange={toggleAll}
+                />
+              </TableHead>
+            )}
             <TableHead className="min-w-[7.5rem] whitespace-normal">{hr.table.status}</TableHead>
             <TableHead className={`min-w-[6rem] ${invoiceShadeClass}`}>{hr.table.invoiceNumber}</TableHead>
             <TableHead className={`min-w-[6rem] ${invoiceShadeClass}`}>{hr.table.invoiceDate}</TableHead>
@@ -176,13 +265,23 @@ export function MatchTable({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {records.map((record, index) => {
-            const key =
-              record.matchId ??
-              `${record.invoice?.id ?? "no-inv"}-${record.payment?.id ?? "no-pay"}-${index}`;
+          {records.map((record) => {
+            const key = recordKey(record);
+            const checked = selected.has(key);
 
             return (
               <TableRow key={key} className={showDivider ? "group" : undefined}>
+                {selectable && (
+                  <TableCell>
+                    <input
+                      type="checkbox"
+                      aria-label={hr.table.selectRow}
+                      checked={checked}
+                      disabled={deleting}
+                      onChange={() => toggleOne(key)}
+                    />
+                  </TableCell>
+                )}
                 <TableCell className="whitespace-normal">
                   <StatusBadge status={record.matchStatus} />
                   {record.confidence !== null && record.matchStatus === "auto" && (
@@ -281,6 +380,7 @@ export function MatchTable({
         {showTotals && (
           <TableFooter>
             <TableRow>
+              {selectable && <TableCell />}
               <TableCell colSpan={4} className="text-right font-semibold">
                 {hr.table.footerTotal}
               </TableCell>
@@ -297,6 +397,25 @@ export function MatchTable({
           </TableFooter>
         )}
       </Table>
+    </div>
+      <Dialog open={confirmOpen} onOpenChange={(open) => !deleting && setConfirmOpen(open)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{hr.table.deleteSelectedTitle}</DialogTitle>
+            <DialogDescription>
+              {hr.table.deleteSelectedDescription(selectedRecords.length)}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" disabled={deleting} onClick={() => setConfirmOpen(false)}>
+              {hr.table.deleteSelectedCancel}
+            </Button>
+            <Button variant="destructive" disabled={deleting} onClick={() => void confirmDelete()}>
+              {deleting ? hr.table.deletingSelected : hr.table.deleteSelected}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

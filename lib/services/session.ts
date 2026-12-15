@@ -265,6 +265,51 @@ export async function mergeSessions(intoId: string, fromId: string) {
   );
 }
 
+export async function deleteSessionEntries(
+  sessionId: string,
+  invoiceIds: string[],
+  paymentIds: string[],
+) {
+  const invoiceIdSet = new Set(invoiceIds);
+  const paymentIdSet = new Set(paymentIds);
+  if (invoiceIdSet.size === 0 && paymentIdSet.size === 0) return;
+
+  const db = getDb();
+  const session = await db.importSessions.get(sessionId);
+  if (!session) throw new Error(hr.api.sessionNotFound);
+
+  await db.transaction(
+    "rw",
+    [db.importSessions, db.invoices, db.payments, db.matches, db.matchAudits],
+    async () => {
+      const [invoices, payments, matches, audits] = await Promise.all([
+        db.invoices.where("sessionId").equals(sessionId).toArray(),
+        db.payments.where("sessionId").equals(sessionId).toArray(),
+        db.matches.where("sessionId").equals(sessionId).toArray(),
+        db.matchAudits.where("sessionId").equals(sessionId).toArray(),
+      ]);
+
+      const deleteInvoiceIds = invoices.filter((invoice) => invoiceIdSet.has(invoice.id)).map((invoice) => invoice.id);
+      const deletePaymentIds = payments.filter((payment) => paymentIdSet.has(payment.id)).map((payment) => payment.id);
+      const deletedInvoices = new Set(deleteInvoiceIds);
+      const deletedPayments = new Set(deletePaymentIds);
+      const deleteMatchIds = matches
+        .filter((match) => deletedInvoices.has(match.invoiceId) || deletedPayments.has(match.paymentId))
+        .map((match) => match.id);
+      const deletedMatches = new Set(deleteMatchIds);
+      const deleteAuditIds = audits
+        .filter((audit) => audit.matchId != null && deletedMatches.has(audit.matchId))
+        .map((audit) => audit.id);
+
+      if (deleteInvoiceIds.length > 0) await db.invoices.bulkDelete(deleteInvoiceIds);
+      if (deletePaymentIds.length > 0) await db.payments.bulkDelete(deletePaymentIds);
+      if (deleteMatchIds.length > 0) await db.matches.bulkDelete(deleteMatchIds);
+      if (deleteAuditIds.length > 0) await db.matchAudits.bulkDelete(deleteAuditIds);
+      await db.importSessions.update(sessionId, { updatedAt: new Date() });
+    },
+  );
+}
+
 export async function deleteSession(sessionId: string) {
   const db = getDb();
   const session = await db.importSessions.get(sessionId);

@@ -49,6 +49,7 @@ type ClientKeysPanelProps = {
   sessionId: string;
   onKeysChanged?: () => void | Promise<void>;
   suggestionsHost?: HTMLElement | null;
+  refreshToken?: number;
 };
 
 const DISMISSED_SUGGESTIONS_KEY = "invoicematch-dismissed-suggestions";
@@ -103,6 +104,7 @@ export function ClientKeysPanel({
   sessionId,
   onKeysChanged,
   suggestionsHost,
+  refreshToken = 0,
 }: ClientKeysPanelProps) {
   const [clients, setClients] = useState<ClientEntry[]>([]);
   const [groups, setGroups] = useState<PayerGroup[]>([]);
@@ -149,8 +151,8 @@ export function ClientKeysPanel({
   }, []);
 
   useEffect(() => {
-    void load(true);
-  }, [load]);
+    void load(refreshToken === 0);
+  }, [load, refreshToken]);
 
   const pairedPayerKeys = useMemo(
     () => new Set(groups.filter((group) => group.clients.length > 1).map((group) => group.payerKey)),

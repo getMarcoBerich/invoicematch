@@ -230,6 +230,16 @@ export const hr = {
     link: "Poveži",
     unlink: "Razdvoji",
     override: "Promijeni",
+    selectAll: "Odaberi sve",
+    selectRow: "Odaberi zapis",
+    selectedCount: (count: number) => `Odabrano: ${count}`,
+    deleteSelected: "Obriši odabrane",
+    deletingSelected: "Brisanje…",
+    deleteSelectedTitle: "Obrisati odabrane zapise?",
+    deleteSelectedDescription: (count: number) =>
+      `Obrisat će se ${count} ${count === 1 ? "zapis" : "zapisa"}. Računi i uplate iz odabranih redaka nestaju iz svih prikaza.`,
+    deleteSelectedFailed: "Brisanje zapisa nije uspjelo",
+    deleteSelectedCancel: "Odustani",
     signals: {
       amount: "Iznos",
       invoiceNumber: "Broj računa",
