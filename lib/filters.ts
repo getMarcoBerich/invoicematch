@@ -161,7 +161,7 @@ export function sumInvoiceTotals(records: RecordRow[]) {
 
 export function sumPaymentAmounts(records: RecordRow[]) {
   return uniqueDocuments(records, (record) => record.payment).reduce(
-    (sum, payment) => sum + Math.abs(payment.amount),
+    (sum, payment) => sum + payment.amount,
     0,
   );
 }

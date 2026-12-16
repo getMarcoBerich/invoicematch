@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { defaultFilters } from "@/components/filter-panel";
-import { filterRecords } from "@/lib/filters";
+import { filterRecords, sumPaymentAmounts } from "@/lib/filters";
+import { buildClientLedgers, ledgerTotals } from "@/lib/ledger";
 import type { RecordRow } from "@/lib/types";
 
 const unmatchedPayment: RecordRow = {
@@ -93,5 +94,25 @@ describe("filterRecords date filter", () => {
 
     const result = filterRecords([unmatchedInvoice], filters, "unmatched-invoices");
     expect(result).toHaveLength(0);
+  });
+});
+
+describe("sumPaymentAmounts", () => {
+  it("nets refunds once, matching the account-card total", () => {
+    const payment = unmatchedPayment.payment!;
+    const refund: RecordRow = {
+      ...unmatchedPayment,
+      payment: { ...payment, id: "pay-refund", amount: -200, description: "Povrat" },
+    };
+    const repeatedMatch: RecordRow = {
+      ...unmatchedPayment,
+      matchId: "m-1",
+      matchStatus: "manual",
+      invoice: unmatchedInvoice.invoice,
+    };
+    const records = [unmatchedPayment, repeatedMatch, refund];
+
+    expect(sumPaymentAmounts(records)).toBe(300);
+    expect(sumPaymentAmounts(records)).toBe(ledgerTotals(buildClientLedgers(records, defaultFilters)).paid);
   });
 });
